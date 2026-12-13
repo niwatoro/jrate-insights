@@ -2,8 +2,10 @@ import json
 import os
 import re
 import urllib.parse
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
+from unicodedata import normalize
+from zoneinfo import ZoneInfo
 
 import pdfplumber
 import requests
@@ -46,59 +48,63 @@ def download_pdf(url: str) -> str:
     return PDF_PATH
 
 
+def parse_boj_decision_dates(html: str | bytes, as_of: date) -> list[str]:
+    """Read upcoming decision dates from the first column of each yearly table."""
+    soup = BeautifulSoup(html, "html.parser")
+    date_pattern = re.compile(
+        r"(\d{1,2})月(\d{1,2})日(?:\([月火水木金土日]\))?"
+        r"(?:[・、](?:(\d{1,2})月)?(\d{1,2})日(?:\([月火水木金土日]\))?)?"
+    )
+    decisions: set[date] = set()
+
+    for table in soup.find_all("table"):
+        caption = table.find("caption", recursive=False)
+        if caption is None:
+            continue
+        year_match = re.fullmatch(
+            r"表\s*(\d{4})年", normalize("NFKC", caption.get_text(strip=True))
+        )
+        if year_match is None:
+            continue
+        year = int(year_match[1])
+
+        for row in table.find_all("tr"):
+            cell = row.find(["th", "td"], recursive=False)
+            if cell is None:
+                continue
+            label = "".join(normalize("NFKC", cell.get_text()).split())
+            match = date_pattern.fullmatch(label)
+            if match is None:
+                continue
+
+            start_month = int(match[1])
+            end_month = int(match[3] or match[1])
+            end_day = int(match[4] or match[2])
+            try:
+                decision = date(year + (end_month < start_month), end_month, end_day)
+            except ValueError:
+                continue
+
+            # Keep today's decision; a morning refresh can precede the announcement.
+            if decision >= as_of:
+                decisions.add(decision)
+
+    return [decision.isoformat() for decision in sorted(decisions)]
+
+
 def fetch_boj_meeting_dates() -> list[str]:
-    """
-    Fetch upcoming BoJ monetary policy meeting dates from the official website.
-    Returns a list of meeting dates in ISO format (YYYY-MM-DD).
-    """
+    """Fetch upcoming BoJ decision dates in ISO format from the official schedule."""
     url = "https://www.boj.or.jp/mopo/mpmsche_minu/index.htm"
     print(f"Fetching BoJ meeting schedule from {url}...")
 
     try:
-        resp = requests.get(url)
+        resp = requests.get(url, timeout=20)
         resp.raise_for_status()
-        soup = BeautifulSoup(resp.content, "html.parser")
-
-        meetings = []
-        current_year = datetime.now().year
-        current_date = datetime.now()
-
-        # Find all links that contain meeting dates
-        # Pattern: "12月18日（木）・19日（金）" or "1月23日（木）・24日（金）"
-        date_pattern = re.compile(r"(\d{1,2})月(\d{1,2})日（.）・(\d{1,2})日")
-
-        # Get all text content
-        page_text = soup.get_text()
-
-        # Find all date matches
-        for match in date_pattern.finditer(page_text):
-            month = int(match.group(1))
-            day2 = int(match.group(3))  # Second day is when decisions are announced
-
-            # Determine year (if month < current month, it's next year)
-            year = current_year
-            if month < current_date.month or (
-                month == current_date.month and day2 < current_date.day
-            ):
-                year = current_year + 1
-
-            try:
-                meeting_date = datetime(year, month, day2)
-                # Only include future meetings
-                if meeting_date > current_date:
-                    iso_date = meeting_date.strftime("%Y-%m-%d")
-                    if iso_date not in meetings:  # Avoid duplicates
-                        meetings.append(iso_date)
-            except ValueError:
-                # Invalid date, skip
-                continue
-
-        # Sort meetings chronologically
-        meetings.sort()
-        print(f"Found {len(meetings)} upcoming meetings: {meetings[:3]}...")
+        today_jst = datetime.now(ZoneInfo("Asia/Tokyo")).date()
+        meetings = parse_boj_decision_dates(resp.content, as_of=today_jst)
+        print(f"Found {len(meetings)} upcoming decisions: {meetings[:3]}...")
         return meetings
-
-    except Exception as e:
+    except requests.RequestException as e:
         print(f"Warning: Could not fetch BoJ meeting dates: {e}")
         return []
 

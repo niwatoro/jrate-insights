@@ -53,7 +53,7 @@
                 <div class="card">
                     {% if data and data.rate_probabilities %}
                     <div class="card-header">
-                        BOJ RATE PROBABILITY - NEXT MEETING: {{ data.rate_probabilities.next_meeting_date }}
+                        BOJ RATE PROBABILITY - NEXT DECISION: {{ data.rate_probabilities.next_meeting_date }}
                     </div>
                     <div class="chart-container">
                         <canvas id="probabilityChart"></canvas>
@@ -72,7 +72,7 @@
                                     "%.3f"|format(data.rate_probabilities.implied_rate) }}%</span>
                             </div>
                             <div>
-                                <span style="color: #999999;">DAYS TO MEETING:</span>
+                                <span style="color: #999999;">DAYS TO DECISION:</span>
                                 <span style="color: #FF7F00; font-weight: bold; margin-left: 0.5rem;">{{
                                     data.rate_probabilities.days_to_meeting }}</span>
                             </div>
